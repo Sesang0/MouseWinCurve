@@ -1,159 +1,95 @@
 import Foundation
 import CoreGraphics
-func near(_ a: Double,_ b: Double) { precondition(abs(a-b)<0.000001,"\(a) != \(b)") }
-for (x,y) in PointerCurve.points { near(PointerCurve.gain(x),y) }
-near(PointerCurve.gain(1000),2.41)
-near(PointerCurve.gain(-10),0.55)
-var last = 0.0
-for i in 0...7500 { let y = PointerCurve.gain(Double(i)/100); precondition(y >= last); last = y }
-let rect = CGRect(x:-500,y:100,width:200,height:100)
-var p = CGPoint(x:-400,y:150)
-p = PointerCurve.advance(p,dx:10000,dy:-10000,enabled:true,scaleX:2,scaleY:2,bounds:rect)
-near(p.x,-300.5); near(p.y,100)
-p = PointerCurve.advance(p,dx:-1,dy:1,enabled:false,scaleX:2,scaleY:2,bounds:rect)
-near(p.x,-301); near(p.y,100.5) // no edge windup
-let q = PointerCurve.advance(CGPoint(x:0,y:0),dx:3,dy:4,enabled:true,scaleX:1,scaleY:1,bounds:CGRect(x:-100,y:-100,width:200,height:200))
-near(q.x/3,q.y/4); near(q.x/3,PointerCurve.gain(5))
-var r = CGPoint(x:0,y:0)
-for _ in 0..<10 { r = PointerCurve.advance(r,dx:1,dy:0,enabled:true,scaleX:2,scaleY:2,bounds:CGRect(x:0,y:0,width:100,height:100)) }
-near(r.x,5*PointerCurve.gain(1))
-print("PASS: curve anchors, monotonicity, tail clamp, diagonal gain, Retina conversion, fractional movement, negative display origin, bounds and edge reversal")
+import AppKit
 
-// DPI normalization must precede the nonlinear curve.
-for target in [1,400,750,800,1200,1600,2400,57343] {
-    let ratio = DPIConversion.ratio(current:1000,target:target)!
-    near(ratio,Double(target)/1000)
-    let native = PointerCurve.advance(.zero,dx:10*ratio,dy:5*ratio,enabled:true,scaleX:2,scaleY:2,bounds:CGRect(x:0,y:0,width:100,height:100))
-    let equivalent = PointerCurve.advance(.zero,dx:Double(target)/100,dy:Double(target)/200,enabled:true,scaleX:2,scaleY:2,bounds:CGRect(x:0,y:0,width:100,height:100))
-    near(native.x,equivalent.x); near(native.y,equivalent.y)
-}
-precondition(DPIConversion.ratio(current:nil,target:400) == nil)
-precondition(DPIConversion.ratio(current:0,target:800) == nil)
-precondition(DPIConversion.ratio(current:-1,target:800) == nil)
-precondition(DPIConversion.ratio(current:65535,target:800) == nil)
-near(DPIConversion.ratio(current:1000,target:1200)!,1.2)
-precondition(DPIConversion.ratio(current:1000,target:57344) == nil)
-precondition(DPIConversion.ratio(current:1000,target:-1) == nil)
-near(DPIConversion.ratio(current:nil,target:0)!,1)
-precondition(DPIConversion.readDPI([0x11,0xff,7,0x2b,0,0x03,0xe8]) == 1000)
-precondition(DPIConversion.readDPI([0x11,0xff,7,0x2b,0,0,0]) == nil)
-precondition(DPIConversion.readDPI([0x11,0xff,7,0x2b,1,0x03,0xe8]) == nil)
-precondition(DPIConversion.readDPI([0x11,0xff]) == nil)
-print("PASS: 400/800/1600 normalization before acceleration, invalid and missing DPI, bypass, HID++ DPI parsing")
+func near(_ a: Double, _ b: Double, _ e: Double = 0.000001) { precondition(abs(a - b) < e, "\(a) != \(b)") }
 
-precondition(!UnlockShortcut.matches(keyCode:53,flags:[]))
-precondition(!UnlockShortcut.matches(keyCode:53,flags:.maskControl))
-precondition(UnlockShortcut.matches(keyCode:53,flags:.maskCommand))
-precondition(!UnlockShortcut.matches(keyCode:0,flags:.maskCommand))
-print("PASS: arbitrary target DPI and Command+Escape (plain Escape passes through)")
-
-// Real-event retargeting must not turn drag events into plain motion or lose
-// click count / number / modifiers, which AppKit needs for native dragging.
-for (type,button) in [(CGEventType.leftMouseDragged,CGMouseButton.left),(.rightMouseDragged,.right),(.otherMouseDragged,.center),(.mouseMoved,.left)] {
-    let e = CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:CGPoint(x:100,y:100),mouseButton:button)!
-    e.flags = [.maskShift,.maskAlternate]
-    e.setIntegerValueField(.mouseEventClickState,value:2)
-    e.setIntegerValueField(.mouseEventNumber,value:123)
-    e.setIntegerValueField(.eventSourceUserData,value:777)
-    e.timestamp = 100000
-    let originalButton = e.getIntegerValueField(.mouseEventButtonNumber)
-    PointerEvent.retarget(e,to:CGPoint(x:250,y:175),previous:CGPoint(x:240,y:160))
-    precondition(e.type == type)
-    precondition(e.flags == [.maskShift,.maskAlternate])
-    precondition(e.getIntegerValueField(.mouseEventButtonNumber) == originalButton)
-    precondition(e.getIntegerValueField(.mouseEventClickState) == 2)
-    precondition(e.getIntegerValueField(.mouseEventNumber) == 123)
-    precondition(e.getIntegerValueField(.eventSourceUserData) == 777)
-    precondition(e.timestamp == 100000)
-    near(e.location.x,250); near(e.location.y,175)
-    near(e.getDoubleValueField(.mouseEventDeltaX),10)
-    near(e.getDoubleValueField(.mouseEventDeltaY),15)
-}
-print("PASS: native left/right/other drag metadata retained, motion position and delta retargeting")
-
-precondition(SpeedMath.factors.count == 11)
-near(SpeedMath.pointer(6),1)
-for step in 2...11 { precondition(SpeedMath.pointer(step) > SpeedMath.pointer(step-1)) }
-near(SpeedMath.league(0),0.25); near(SpeedMath.league(50),1); near(SpeedMath.league(100),4)
-precondition(SpeedMath.isLeagueGame(bundleID:"com.riotgames.LeagueofLegends.GameClient",executable:"LeagueofLegends"))
-precondition(!SpeedMath.isLeagueGame(bundleID:"com.riotgames.LeagueofLegends.LeagueClientUx",executable:"LeagueClientUx"))
-precondition(!SpeedMath.isLeagueGame(bundleID:"com.apple.finder",executable:"Finder"))
-let speedBounds = CGRect(x:-1000,y:-1000,width:2000,height:2000)
-let baseSpeed = PointerCurve.advance(.zero,dx:12,dy:5,enabled:true,scaleX:2,scaleY:2,bounds:speedBounds)
-let fastSpeed = PointerCurve.advance(.zero,dx:12,dy:5,enabled:true,scaleX:2,scaleY:2,bounds:speedBounds,speed:2.5)
-near(fastSpeed.x,baseSpeed.x*2.5); near(fastSpeed.y,baseSpeed.y*2.5)
-print("PASS: 11 speed steps, neutral setting, League speed limits, game/client distinction, speed after curve")
-
-for rate in [1000,2000,4000,8000] {
-    var meter = HIDRateMeter()
-    var position = CGPoint.zero
-    let largeBounds = CGRect(x:-1000000,y:-1000000,width:2000000,height:2000000)
-    let perReport = PointerCurve.gain(hypot(2,1))
-    for n in 1...rate {
-        meter.record(stamp:UInt64(n),device:1)
-        meter.record(stamp:UInt64(n),device:1) // Y must not double the measured Hz.
-        position = PointerCurve.advance(position,dx:2,dy:1,enabled:true,scaleX:1,scaleY:1,bounds:largeBounds)
+// 별도로 구현한 기준 모델과 보고 단위로 정확히 같은지 확인합니다.
+var compared = 0
+for (sensitivity, dpi, input, expected) in referenceCases {
+    var p = WindowsPointer()
+    let s = MotionSettings(enhanced: true, sensitivity: sensitivity, dpiRatio: 1, windowsDPI: dpi)
+    for (r, e) in zip(input, expected) {
+        let out = p.move(dx: Double(r.0), dy: Double(r.1), settings: s, scale: 1)
+        precondition(out == e, "speed \(sensitivity) dpi \(dpi) \(r): \(out) != \(e)")
+        compared += 1
     }
-    precondition(meter.sample(elapsed:1) == rate)
-    precondition(abs(position.x - Double(rate)*2*perReport) < 0.00001)
-    precondition(abs(position.y - Double(rate)*perReport) < 0.00001)
-    precondition(meter.sample(elapsed:1) == 0)
 }
-precondition(!LockPolicy.waits(onlyGame:false,gameForeground:false))
-precondition(!LockPolicy.waits(onlyGame:false,gameForeground:true))
-precondition(LockPolicy.waits(onlyGame:true,gameForeground:false))
-precondition(!LockPolicy.waits(onlyGame:true,gameForeground:true))
-print("PASS: 1/2/4/8 kHz synthetic report counting, XY deduplication, per-report curve accumulation, idle Hz and game lock policy")
+print("PASS: 윈도우 기준 모델과 보고 \(compared)개 일치 (속도 8종, 배율 4종, 대각선, 구간 전환, 나머지)")
 
-let edgeBounds = CGRect(x:100,y:100,width:800,height:600)
-for pair in [(CGPoint(x:899.5,y:300),2.0,0.0),(CGPoint(x:100,y:300),-2.0,0.0),(CGPoint(x:400,y:100),0.0,-2.0),(CGPoint(x:400,y:699.5),0.0,2.0)] {
-    var p = pair.0
-    for _ in 0..<8000 {
-        let next = PointerCurve.advance(p,dx:pair.1,dy:pair.2,enabled:true,scaleX:2,scaleY:2,bounds:edgeBounds)
-        precondition(PointerEvent.isStationaryMove(type:.mouseMoved,to:next,previous:p))
-        for type in [CGEventType.leftMouseDragged,.rightMouseDragged,.otherMouseDragged,.leftMouseDown,.leftMouseUp] {
-            precondition(!PointerEvent.isStationaryMove(type:type,to:next,previous:p))
-        }
-        p = next
-    }
-    let reverse = PointerCurve.advance(p,dx:-pair.1,dy:-pair.2,enabled:true,scaleX:2,scaleY:2,bounds:edgeBounds)
-    precondition(reverse != p)
+let on: [Double] = [0.1, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2], off: [Double] = [1.0/32, 1.0/16, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5]
+for i in 0..<11 {
+    near(WindowsSpeed.multiplier(sensitivity: WindowsSpeed.registryValue(i + 1), enhanced: true), on[i])
+    near(WindowsSpeed.multiplier(sensitivity: WindowsSpeed.registryValue(i + 1), enhanced: false), off[i])
 }
-print("PASS: four-edge stationary move suppression, drag/click retention and immediate edge reversal")
+print("PASS: 가속 켬/끔 배율표")
 
-let windowFrame = CGRect(x:-500,y:100,width:800,height:600)
-let gameContent = GameWindow.contentBounds(frame:windowFrame,titleBarHeight:28)!
-near(gameContent.minY,128); near(gameContent.maxY,700)
-near(gameContent.minX,-500); near(gameContent.width,800)
-precondition(!gameContent.contains(CGPoint(x:-100,y:110)))
-precondition(GameWindow.contentBounds(frame:windowFrame,titleBarHeight:0) == windowFrame)
-precondition(GameWindow.contentBounds(frame:windowFrame,titleBarHeight:600) == nil)
-precondition(GameWindow.contentBounds(frame:windowFrame,titleBarHeight:-1) == nil)
-print("PASS: game title strip excluded; bottom, width and negative display coordinates preserved")
-
-var session = InputSession()
-let oldWork = session.schedule()!
-precondition(session.schedule() == nil)
-session.reset()
-let newWork = session.schedule()!
-precondition(!session.consume(oldWork))
-precondition(session.schedule() == nil) // stale work must not clear the new reservation
-precondition(session.consume(newWork))
-precondition(!session.consume(newWork))
-for _ in 0..<1000 {
-    let abandoned = session.schedule()!
-    session.reset()
-    precondition(!session.consume(abandoned))
-    let fresh = session.schedule()!
-    precondition(session.consume(fresh))
+// 롤: 평소 포인터 속도를 불러와 인게임 속도와 곱합니다. 포인터 속도가 가운데(10)면 결과가 그대로입니다.
+for (sensitivity, base, same) in [(7, 10, 7), (10, 6, 6), (10, 14, 14), (5, 12, 6), (14, 5, 7)] {
+    let a = WindowsBallistics(sensitivity: sensitivity, base: base, dpi: 120), b = WindowsBallistics(sensitivity: same, dpi: 120)
+    for c in [1.0, 2, 5, 10, 20, 60] { near(a.gain(counts: c), b.gain(counts: c), 0.0005) }
 }
-print("PASS: repeated reactivation rejects stale drains and preserves new-session scheduling")
+var first = WindowsPointer(), second = WindowsPointer()
+for (dx, dy) in referenceCases[0].2 {
+    let a = first.move(dx: Double(dx), dy: Double(dy), settings: MotionSettings(sensitivity: 10, base: 6, windowsDPI: 120), scale: 1)
+    let b = second.move(dx: Double(dx), dy: Double(dy), settings: MotionSettings(sensitivity: 6, windowsDPI: 120), scale: 1)
+    precondition(a == b)
+}
+print("PASS: 롤에서 평소 포인터 속도 불러오기")
 
-var titles = WindowTitleCache()
-precondition(titles.lookup(pid:42,window:10,size:CGSize(width:800,height:600)) == nil)
-titles.store(28)
-for _ in 0..<1000 { near(titles.lookup(pid:42,window:10,size:CGSize(width:800,height:600))!,28) }
-precondition(titles.lookup(pid:42,window:10,size:CGSize(width:900,height:600)) == nil)
-titles.store(32)
-precondition(titles.lookup(pid:42,window:11,size:CGSize(width:900,height:600)) == nil)
-print("PASS: stable window avoids repeated title AX queries; resize and replacement invalidate cache")
+var slow = WindowsPointer(); var total = 0
+for _ in 0..<1000 { total += slow.move(dx: 1, dy: 0, settings: MotionSettings(enhanced: false, sensitivity: 6), scale: 1).x }
+precondition(total == 500)
+var zero = WindowsPointer()
+precondition(zero.move(dx: 0, dy: 0, settings: MotionSettings(), scale: 1) == (0, 0))
+var extreme = WindowsPointer()
+_ = extreme.move(dx: 32767, dy: -32767, settings: MotionSettings(sensitivity: 20, dpiRatio: 57343, windowsDPI: 480), scale: 1)
+print("PASS: 느린 이동 누적, 정지 보고, 극단값")
+
+var carry = DeltaCarry(); var sum: Int64 = 0
+for _ in 0..<1000 { sum += carry.take(0.25, -0.25).x }
+precondition(sum == 250)
+print("PASS: 소수점 delta 누적")
+
+let region = PointerArea.region(CGRect(x: 100, y: 100, width: 800, height: 600), scaleX: 2, scaleY: 2)
+precondition(region.clamp(CGPoint(x: 5000, y: -5)) == CGPoint(x: 899.5, y: 100))
+precondition(region.moved(from: CGPoint(x: 899.5, y: 300), pixels: (-1, 0)) == CGPoint(x: 899, y: 300))
+let desktop = PointerArea.desktop([CursorScreen(bounds: CGRect(x: 0, y: 0, width: 100, height: 100), scaleX: 1, scaleY: 1),
+                                   CursorScreen(bounds: CGRect(x: 100, y: 0, width: 100, height: 100), scaleX: 2, scaleY: 2)])
+precondition(desktop.moved(from: CGPoint(x: 99, y: 50), pixels: (3, 0)) == CGPoint(x: 102, y: 50))
+precondition(desktop.moved(from: CGPoint(x: 102, y: 50), pixels: (4, 0)) == CGPoint(x: 104, y: 50))
+precondition(desktop.moved(from: CGPoint(x: 199, y: 50), pixels: (9999, 0)) == CGPoint(x: 199.5, y: 50))
+print("PASS: 영역 제한, 화면 간 이동, 레티나 배율, 가장자리 반전")
+
+let ratio = DPIConversion.ratio(current: 1600, target: 800)
+precondition(ratio == 0.5 && DPIConversion.ratio(current: nil, target: 800) == nil && DPIConversion.ratio(current: nil, target: 0) == 1)
+print("PASS: DPI 변환")
+
+var availability = SessionAvailability()
+availability.set(.locked, blocked: true); availability.set(.sleep, blocked: true); availability.set(.sleep, blocked: false)
+precondition(!availability.available)
+availability.set(.locked, blocked: false)
+precondition(availability.available)
+precondition(LeagueGame.matches(bundleID: "com.riotgames.LeagueofLegends.GameClient", executable: "LeagueofLegends"))
+precondition(!LeagueGame.matches(bundleID: "com.riotgames.LeagueofLegends.LeagueClientUx", executable: "LeagueClientUx"))
+// 롤 속도: 50은 윈도우 가운데(10), 40은 11단계 중 5번째(8), 35는 7.
+precondition([0, 5, 35, 40, 50, 53, 100].map(LeagueGame.sensitivity) == [1, 1, 7, 8, 10, 11, 20])
+precondition(LeagueGame.snapped(52) == 50 && LeagueGame.snapped(-3) == 0 && LeagueGame.snapped(400) == 100)
+// 1600픽셀 너비의 이동은 맥 창 크기와 관계없이 창 전체를 가로질러야 합니다.
+for width in [800.0, 1280, 1600] {
+    let scale = LeagueGame.pixelsPerPoint(windowsWidth: 1600, windowWidth: width)
+    let wide = PointerArea.region(CGRect(x: 0, y: 0, width: 5000, height: 5000), scaleX: scale, scaleY: scale)
+    near(wide.moved(from: .zero, pixels: (1600, 0)).x, width, 0.0001)
+}
+let game = GameCursorArea.make(window: CGRect(x: 100, y: 200, width: 800, height: 600), screen: CursorScreen(bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), scaleX: 1, scaleY: 1))!
+precondition(game.bounds == CGRect(x: 102, y: 230, width: 796, height: 568))
+print("PASS: 잠금/잠자기, 게임 판별, 롤 배율, 게임 창 영역")
+let cmd = NSEvent.ModifierFlags.command.rawValue, opt = NSEvent.ModifierFlags.option.rawValue, shift = NSEvent.ModifierFlags.shift.rawValue
+precondition(Shortcut.standard.label == "⌘ Esc" && Shortcut.standard.problem == nil)
+precondition(Shortcut(keyCode: 46, modifiers: cmd | opt).label == "⌥⌘ M" && Shortcut(keyCode: 46, modifiers: cmd | opt).problem == nil)
+precondition(Shortcut(keyCode: 46, modifiers: 0).problem != nil && Shortcut(keyCode: 46, modifiers: shift).problem != nil)
+precondition(Shortcut(keyCode: 12, modifiers: cmd).problem != nil) // ⌘Q
+precondition(Shortcut(keyCode: 96, modifiers: 0).label.hasSuffix("F5") && Shortcut(keyCode: 96, modifiers: 0).problem == nil)
+precondition(try! JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(Shortcut.standard)) == .standard)
+print("PASS: 단축키 이름, 허용 규칙, 저장")
+print("ALL TESTS PASSED")
